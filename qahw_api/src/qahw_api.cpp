@@ -25,6 +25,10 @@
 * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
 * OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
 * IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*
+* Changes from Qualcomm Technologies, Inc. are provided under the following license:
+* Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+* SPDX-License-Identifier: BSD-3-Clause-Clear
 */
 
 #define LOG_TAG "qahw_api"
@@ -2364,6 +2368,7 @@ int qahw_stream_stop(qahw_stream_handle_t *stream_handle) {
     int rc = -EINVAL;
     qahw_audio_stream_type type;
     qahw_api_stream_t *stream = (qahw_api_stream_t *)stream_handle;
+    uint32_t payload[3];
 
     if (!stream) {
         ALOGE("%s: invalid stream handle", __func__);
@@ -2378,7 +2383,14 @@ int qahw_stream_stop(qahw_stream_handle_t *stream_handle) {
     /*reset call state and call mode for voice */
     if (stream->type == QAHW_VOICE_CALL) {
         rc = qahw_set_parameters(stream->hw_module, "call_state=1");
-        rc = qahw_set_mode(stream->hw_module, AUDIO_MODE_NORMAL);
+        rc |= qahw_set_mode(stream->hw_module, AUDIO_MODE_NORMAL);
+        if (rc == 0 && stream->cb) {
+            payload[0] = QAHW_STREAM_VOICE_READY_EVENT;
+            payload[1] = sizeof(uint32_t);
+            payload[2] = QAHW_VOICE_STREAM_STATE_NOT_READY;
+            stream->cb(QAHW_STREAM_CBK_EVENT_ADSP, payload, stream->cookie);
+            ALOGV("%d:%s Sent voice stream stop callback",__LINE__, __func__);
+        }
     } else if (stream->type == QAHW_AUDIO_AFE_LOOPBACK) {
         rc = qahw_release_audio_patch(stream->hw_module,
                                  stream->patch_handle);
