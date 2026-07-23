@@ -48,6 +48,7 @@ void voice_extn_out_get_parameters(struct stream_out *out,
                                    struct str_parms *reply);
 int voice_extn_check_and_set_incall_music_usecase(struct audio_device *adev,
                                                   struct stream_out *out);
+int voice_extn_register_voice_ready_event(struct stream_out *out, bool enable);
 #else
 static int __unused voice_extn_start_call(struct audio_device *adev __unused)
 {
@@ -113,6 +114,11 @@ static void __unused voice_extn_out_get_parameters(struct stream_out *out __unus
 }
 static int __unused voice_extn_check_and_set_incall_music_usecase(struct audio_device *adev __unused,
                                                   struct stream_out *out __unused)
+{
+    return -ENOSYS;
+}
+static int __unused voice_extn_register_voice_ready_event(struct stream_out *out __unused,
+                                                          bool enable __unused)
 {
     return -ENOSYS;
 }
