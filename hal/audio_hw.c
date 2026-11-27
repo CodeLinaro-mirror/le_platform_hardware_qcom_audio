@@ -34,8 +34,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * ​​​​​Changes from Qualcomm Innovation Center, Inc. are provided under the following license:
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Changes from Qualcomm Technologies, Inc. are provided under the following license:
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  * SPDX-License-Identifier: BSD-3-Clause-Clear
  */
 
@@ -771,6 +771,12 @@ static void register_out_stream(struct stream_out *out)
         !adev->adm_register_output_stream)
         return;
 
+    if (!(out->flags & AUDIO_OUTPUT_FLAG_RAW))
+    {
+        ALOGD("Ignore adm register_out_stream for flags: 0x%x\n", out->flags);
+        return;
+    }
+
     // register stream first for backward compatibility
     adev->adm_register_output_stream(adev->adm_data,
                                      out->handle,
@@ -796,6 +802,12 @@ static void register_in_stream(struct stream_in *in)
     struct audio_device *adev = in->dev;
     if (!adev->adm_register_input_stream)
         return;
+
+    if (!(in->flags & AUDIO_INPUT_FLAG_RAW))
+    {
+        ALOGD("Ignore adm register_in_stream for flags: 0x%x\n", in->flags);
+        return;
+    }
 
     adev->adm_register_input_stream(adev->adm_data,
                                     in->capture_handle,
@@ -873,13 +885,19 @@ static int parse_snd_card_status(struct str_parms *parms, int *card,
 
 bool is_combo_audio_input_device(struct listnode *devices){
 
-    if ((devices == NULL) || (!list_empty(devices)))
+    if ((devices == NULL) || (list_empty(devices)))
+    {
         return false;
+    }
 
     if(compare_device_type(devices, AUDIO_DEVICE_IN_BUILTIN_MIC|AUDIO_DEVICE_IN_SPEAKER_MIC2))
+    {
         return true;
+    }
     else
+    {
         return false;
+    }
 }
 
 static inline void adjust_frames_for_device_delay(struct stream_out *out,
@@ -1536,6 +1554,7 @@ int enable_audio_route(struct audio_device *adev,
             audio_extn_set_custom_mtmx_params_v1(adev, usecase, true);
         }
     } else {
+        ALOGD("%s: set custom mtmx params v2", __func__);
         audio_extn_set_custom_mtmx_params_v2(adev, usecase, true);
     }
 
@@ -1637,6 +1656,7 @@ int disable_audio_route(struct audio_device *adev,
             audio_extn_set_custom_mtmx_params_v1(adev, usecase, false);
         }
     } else {
+        ALOGD("%s: reset custom mtmx params v2", __func__);
         audio_extn_set_custom_mtmx_params_v2(adev, usecase, false);
     }
 
@@ -2282,19 +2302,17 @@ static void check_usecases_capture_codec_backend(struct audio_device *adev,
          * TODO: Enhance below condition to handle BT sco/USB multi recording
          */
 
+        bool disable_active_usecase = platform_check_all_backends_match(snd_device, usecase->in_snd_device);
         bool capture_uc_needs_routing = usecase->type != PCM_PLAYBACK && (usecase != uc_info &&
                                        (usecase->in_snd_device != snd_device || force_routing));
         bool call_proxy_snd_device = platform_is_call_proxy_snd_device(snd_device) ||
                                 platform_is_call_proxy_snd_device(usecase->in_snd_device);
         if (capture_uc_needs_routing && !call_proxy_snd_device &&
-                ((backend_check_cond &&
-                 (is_codec_backend_in_device_type(&usecase->device_list) ||
-                  (usecase->type == VOIP_CALL))) ||
-                ((uc_info->type == VOICE_CALL &&
+                (disable_active_usecase ||
+                (usecase->type == VOIP_CALL) ||
+                (uc_info->type == VOICE_CALL &&
                  is_single_device_type_equal(&usecase->device_list,
-                                            AUDIO_DEVICE_IN_VOICE_CALL)) ||
-                 platform_check_all_backends_match(snd_device,\
-                                              usecase->in_snd_device))) &&
+                                            AUDIO_DEVICE_IN_VOICE_CALL))) &&
                 (usecase->id != USECASE_AUDIO_SPKR_CALIB_TX)) {
             ALOGD("%s: Usecase (%s) is active on (%s) - disabling ..",
                   __func__, use_case_table[usecase->id],
@@ -3328,7 +3346,9 @@ int select_devices(struct audio_device *adev, audio_usecase_t uc_id)
     }
 
     if (in_snd_device != SND_DEVICE_NONE) {
+        adev->ec_ref_reconfig_in_progress = true;
         check_usecases_capture_codec_backend(adev, usecase, in_snd_device);
+        adev->ec_ref_reconfig_in_progress = false;
         enable_snd_device(adev, in_snd_device);
     }
 
@@ -3423,7 +3443,9 @@ int select_devices(struct audio_device *adev, audio_usecase_t uc_id)
                 voip_usecase->in_snd_device = in_snd_device;
                 voip_usecase->out_snd_device = usecase->out_snd_device;
                 /* Route all TX  usecase to Compress voip BE */
+                adev->ec_ref_reconfig_in_progress = true;
                 check_usecases_capture_codec_backend(adev, voip_usecase, in_snd_device);
+                adev->ec_ref_reconfig_in_progress = false;
                 enable_snd_device(adev, in_snd_device);
                 /* Send Voice related calibration for RX /TX  pair */
                 status = platform_switch_voice_call_device_post(adev->platform,
@@ -3743,8 +3765,8 @@ int start_input_stream(struct stream_in *in)
             in->pcm = NULL;
             goto error_open;
         }
-        if (in->flags  & (AUDIO_INPUT_FLAG_FAST | AUDIO_INPUT_FLAG_RAW))
-            register_in_stream(in);
+
+        register_in_stream(in);
         if (in->realtime) {
             ATRACE_BEGIN("pcm_in_start");
             ret = pcm_start(in->pcm);
@@ -4607,8 +4629,7 @@ int start_output_stream(struct stream_out *out)
     }
 
     if (ret == 0) {
-        if (out->flags & (AUDIO_OUTPUT_FLAG_FAST | AUDIO_OUTPUT_FLAG_RAW))
-            register_out_stream(out);
+        register_out_stream(out);
         if (out->realtime) {
             if (out->pcm == NULL || !pcm_is_ready(out->pcm)) {
                 ALOGE("%s: pcm stream not ready", __func__);
@@ -7811,7 +7832,13 @@ exit:
             bytes_read = bytes;
             memset(buffer, 0, bytes);
         }
-        in_standby(&in->stream.common);
+        if (!adev->ec_ref_reconfig_in_progress) {
+            in_standby(&in->stream.common);
+        } else {
+            ALOGW("%s: PCM read error on %s, deferring standby during reconfig",
+                __func__, use_case_table[in->usecase]);
+        }
+
         if (in->usecase == USECASE_AUDIO_RECORD_LOW_LATENCY)
             adev->adm_routing_changed = false;
         ALOGV("%s: read failed status %d- sleeping for buffer duration", __func__, ret);
@@ -9985,9 +10012,9 @@ static int adev_open_input_stream(struct audio_hw_device *dev,
         return -ENOMEM;
     }
 
-    ALOGD("%s: enter: sample_rate(%d) channel_mask(%#x) devices(%#x)\
+    ALOGD("%s: enter: sample_rate(%d) channel_mask(%#x) devices(%#x) flags(%#x)\
         stream_handle(%p) io_handle(%d) source(%d) format %x",__func__, config->sample_rate,
-        config->channel_mask, devices, &in->stream, handle, source, config->format);
+        config->channel_mask, devices, flags, &in->stream, handle, source, config->format);
     pthread_mutex_init(&in->lock, (const pthread_mutexattr_t *) NULL);
     pthread_mutex_init(&in->pre_lock, (const pthread_mutexattr_t *) NULL);
 
@@ -11627,7 +11654,6 @@ static int adev_open(const hw_module_t *module, const char *name,
     audio_extn_qdsp_init(adev->platform);
 
     adev->multi_offload_enable = property_get_bool("vendor.audio.offload.multiple.enabled", false);
-    pthread_mutex_unlock(&adev_init_lock);
 
     if (adev->adm_init)
         adev->adm_data = adev->adm_init();
@@ -11652,6 +11678,7 @@ static int adev_open(const hw_module_t *module, const char *name,
     audio_extn_sound_trigger_update_battery_status(adev->is_charging);
     audio_extn_audiozoom_init();
     pthread_mutex_unlock(&adev->lock);
+    pthread_mutex_unlock(&adev_init_lock);
     /* Allocate memory for Device config params */
     adev->device_cfg_params = (struct audio_device_config_param*)
                                   calloc(platform_get_max_codec_backend(),
